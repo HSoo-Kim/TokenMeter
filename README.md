@@ -36,7 +36,7 @@ quota without opening each service. Limits and reset times depend on what each p
 | **Multiple accounts** | Add several accounts for the same service and drag their cards into order. |
 | **Always at hand** | Open from the tray or menu bar icon, or with `Ctrl+Alt+U` (`⌃⌥U` on macOS). The ring gauge reflects the most-used limit; quota refreshes every 60 seconds by default. |
 | **Make it yours** | Switch between dark and light themes, choose English, Korean or Chinese, change the shortcut and start with Windows or at macOS login. |
-| **Updates on your terms** | Get a new-version notification and start a verified installer from the tray or menu bar icon. |
+| **Updates on your terms** | Get a new-version notification and start a verified update from the in-panel button or the tray / menu bar icon. |
 
 ## Download
 
@@ -74,17 +74,18 @@ Uninstall by moving the app to the Trash; settings in `~/Library/Application Sup
 
 ### Updates
 
-Starting with 1.3.0, TokenMeter checks GitHub Releases at startup and every 6 hours. A new stable
-version shows a Windows notification and an **Update to v...** item in the tray's right-click menu.
-Click it to download the installer, verify its SHA-256 and size against GitHub's release metadata,
+Starting with 1.3.0, TokenMeter checks GitHub Releases at startup and every 6 hours. When a newer stable
+version is available, TokenMeter shows an OS notification, a compact **Update to v...** button inside the
+panel (visible without scrolling), and an **Update to v...** item in the tray's right-click menu.
+Click either to download the installer, verify its SHA-256 and size against GitHub's release metadata,
 then install and restart in the same folder. Account settings and sign-ins are kept.
-Only the update action installs anything; automatic checks do not install updates.
+No button is shown when you are already on the current version, and automatic checks never download or install updates.
 The tray menu also offers **Check for updates** and an automatic-check toggle.
-Source runs or releases without a verifiable installer open the release page instead.
+Source runs or releases without a verifiable installer open the official release page instead.
 
-Versions 1.2.1 and older have no updater. Install 1.3.0 manually once to receive future notifications.
+Versions 1.2.1 and older have no updater. Install 1.3.0 or newer manually once to receive future notifications.
 
-On macOS (1.4.0 and later) the notification comes from Notification Center and the update items are in the menu bar
+On macOS (1.4.0 and later) the notification comes from Notification Center and the same verified update is available from the in-panel button or the menu bar
 icon's right-click menu. The update downloads `TokenMeter-<version>-mac-<arch>.zip` for the Mac's CPU, verifies it
 the same way, replaces the app where it is installed and reopens it. The folder holding the app must be writable
 for your user; otherwise the update fails and the running version stays.
@@ -107,14 +108,14 @@ npm run dist:mac # on macOS: build dist/TokenMeter-<version>-mac-<arch>.dmg and 
 
 Codex and Claude use the OAuth credentials their CLIs already store on your machine. Expired tokens
 are refreshed in the same file. Gemini web uses Google sign-in in an isolated TokenMeter browser session.
-Antigravity is read through its running local language server; its login credentials are not copied.
+Antigravity reads Gemini quota on demand via the official Antigravity CLI (`agy usage --json`) when you open the panel or refresh; its login credentials are not read or copied.
 
 | Provider | Credential file | Usage endpoint |
 |---|---|---|
 | Codex | `<home>/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 | Claude | `<home>/.credentials.json` (macOS: login keychain) | `api.anthropic.com/api/oauth/usage` |
 | Gemini web | Isolated browser session in `<home>` | Gemini web usage GraphQL |
-| Antigravity | Running, signed-in local app | Authenticated loopback quota RPC |
+| Antigravity | Official Antigravity CLI (`agy`) sign-in | `agy usage --json` (on open / manual refresh) |
 | Gemini CLI (legacy licensed Code Assist) | `<home>/oauth_creds.json` | `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` |
 
 Claude reports per-model weekly limits too, so a `Weekly Opus` row appears whenever the API returns one.
@@ -129,9 +130,8 @@ and falls back to the file when there is no item.
 Use `+` to add **Gemini web** or connect **Antigravity**. These are separate quota pools, not one shared
 subscription balance. Gemini web shows the reported 5-hour and weekly limits; sign in with Google in
 the window that opens, then close it to refresh the card. Each account has its own session. Logging out
-clears only that TokenMeter session, not Chrome. Antigravity must stay running and signed in. Its shared
-local account cannot be logged out from TokenMeter. Unknown percentages or reset times are not invented.
-On macOS TokenMeter looks for `Antigravity.app` or `Antigravity IDE.app` in `/Applications` or `~/Applications`.
+clears only that TokenMeter session, not Chrome. Antigravity reads Gemini quota on demand (when you open the panel or click refresh) using the official `agy` CLI (`agy usage --json`), rather than polling in the background. Install and sign in with `agy` first; its shared CLI account cannot be logged out from TokenMeter, and shared third-party Claude/GPT pools are omitted so your separate Codex and Claude cards stay distinct. Unknown percentages or reset times are not invented.
+On Windows TokenMeter looks for `agy.exe` in `PATH`, `%LOCALAPPDATA%\agy\bin`, and `%ProgramFiles%\agy\bin`; on macOS it looks for `agy` in `PATH`, `~/.local/bin`, `~/.local/agy/bin`, `~/.agy/bin`, `/opt/homebrew/bin`, and `/usr/local/bin`.
 
 Consumer Google login for Gemini CLI ended June 18, 2026. The CLI option is for existing licensed Code
 Assist accounts, not Google AI Pro/Ultra web subscription quota. It requires the official `gemini` CLI;

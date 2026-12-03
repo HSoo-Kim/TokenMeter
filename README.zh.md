@@ -36,7 +36,7 @@ TokenMeter 是 Windows 托盘及 macOS 菜单栏应用，可在一处查看 Code
 | **多个账号** | 可添加同一服务的多个账号，拖动卡片调整顺序。 |
 | **随时查看** | 点击托盘或菜单栏图标，或按 `Ctrl+Alt+U`（macOS 为 `⌃⌥U`）打开面板。环形图标反映使用最多的额度；默认每 60 秒刷新。 |
 | **按需设置** | 切换深色与浅色主题、中文／English／한국어，设置快捷键及开机自启动（macOS 为登录时打开）。 |
-| **自行选择更新** | 收到新版本通知后，可从托盘或菜单栏图标的菜单启动已验证安装包的更新。 |
+| **自行选择更新** | 收到新版本通知后，可从面板内的更新按钮或托盘／菜单栏图标菜单启动已验证的更新。 |
 
 ## 下载
 
@@ -74,15 +74,15 @@ TokenMeter 是 Windows 托盘及 macOS 菜单栏应用，可在一处查看 Code
 ### 更新
 
 从 1.3.0 起，TokenMeter 在启动时及每 6 小时检查 GitHub Releases 的稳定版本。
-发现新版本时显示 Windows 通知，并在托盘右键菜单中显示 **更新到 v...**。
-点击后下载安装包，根据 GitHub 发布元数据验证 SHA-256 和大小，然后在原目录安装并重新启动。
-账号设置和登录状态会保留。自动检查仅显示通知，安装须由用户点击更新。
+发现新版本时，会显示系统通知、面板顶部无需滚动即可看到的紧凑 **更新到 v...** 按钮，以及托盘右键菜单中的 **更新到 v...**。
+点击任意一处都会下载安装包，根据 GitHub 发布元数据验证 SHA-256 和大小，然后在原目录安装并重新启动。
+账号设置和登录状态会保留。当前已是最新版本时不显示按钮，自动检查不会自动下载或安装更新。
 托盘菜单也提供 **检查更新** 和 **自动检查更新** 开关。
-源码运行或没有可验证安装包时，将打开发布页面。
+源码运行或没有可验证安装包时，将打开官方发布页面。
 
-1.2.1 及更早版本没有更新功能，需先手动安装一次 1.3.0，之后才能收到通知。
+1.2.1 及更早版本没有更新功能，需先手动安装一次 1.3.0 或更新版本，之后才能收到通知。
 
-在 macOS（1.4.0 及以上）上通过通知中心提示，更新项位于菜单栏图标的右键菜单。更新会下载与本机 CPU 对应的
+在 macOS（1.4.0 及以上）上通过通知中心提示，同样可从面板内的更新按钮或菜单栏图标的右键菜单启动已验证更新。更新会下载与本机 CPU 对应的
 `TokenMeter-<版本>-mac-<arch>.zip`，以同样方式验证后替换已安装位置的应用并重新打开。应用所在文件夹必须可由当前用户写入，
 否则更新失败，正在运行的版本保持不变。
 
@@ -102,15 +102,15 @@ npm run dist:mac # 在 macOS 上生成 dist/TokenMeter-<版本>-mac-<arch>.dmg �
 ## 额度是怎么读到的
 
 Codex 和 Claude 使用其 CLI 已保存在本机的 OAuth 凭据，并在原文件中刷新过期令牌。
-Gemini 网页使用 TokenMeter 独立浏览器会话登录 Google。Antigravity 通过正在运行的本地语言服务器
-读取额度，不复制其登录凭据。
+Gemini 网页使用 TokenMeter 独立浏览器会话登录 Google。Antigravity 仅在打开面板或手动刷新时通过官方
+Antigravity CLI（`agy usage --json`）读取 Gemini 额度，不读取或复制其登录凭据。
 
 | 服务 | 凭据文件 | 用量接口 |
 |---|---|---|
 | Codex | `<home>/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 | Claude | `<home>/.credentials.json`（macOS：登录钥匙串） | `api.anthropic.com/api/oauth/usage` |
 | Gemini 网页 | `<home>` 中的独立浏览器会话 | Gemini 网页用量 GraphQL |
-| Antigravity | 正在运行且已登录的本地应用 | 经认证的本地额度 RPC |
+| Antigravity | 官方 Antigravity CLI（`agy`）登录 | `agy usage --json`（打开面板 / 手动刷新） |
 | Gemini CLI（已有 Code Assist 许可） | `<home>/oauth_creds.json` | `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` |
 
 Claude 还会返回按模型区分的每周额度，接口返回时就会多出一行 `每周 Opus`。
@@ -123,9 +123,9 @@ macOS 上的 Claude Code 把登录信息保存在登录钥匙串而非 `.credent
 
 点击 `+` 添加 **Gemini 网页**或连接 **Antigravity**。两者额度互相独立，不合并显示。
 在打开的 Google 窗口登录后关闭窗口，即可刷新网页账号的 5 小时及每周额度。每个账号会话独立，
-退出登录不会影响 Chrome。Antigravity 必须保持运行并已登录；TokenMeter 不提供共享应用账号的退出功能。
+退出登录不会影响 Chrome。Antigravity 不在后台轮询，而是在打开面板或手动刷新时通过官方 `agy` CLI（`agy usage --json`）按需读取 Gemini 额度。请先安装并登录 `agy`；TokenMeter 不提供共享 CLI 账号的退出功能，且省略共享的第三方 Claude/GPT 池，以保持独立 Codex 和 Claude 卡片清晰。
 未返回的百分比或重置时间不会被猜测为可用额度。
-在 macOS 上会在 `/Applications` 或 `~/Applications` 中查找 `Antigravity.app` 或 `Antigravity IDE.app`。
+在 Windows 上会在 `PATH`、`%LOCALAPPDATA%\agy\bin` 和 `%ProgramFiles%\agy\bin` 中查找 `agy.exe`；在 macOS 上会在 `PATH`、`~/.local/bin`、`~/.local/agy/bin`、`~/.agy/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin` 中查找 `agy`。
 
 个人账号的 Gemini CLI Google 登录已于 2026 年 6 月 18 日停止。CLI 选项仅用于已有 Code Assist
 许可账号，不表示 Google AI Pro/Ultra 网页订阅额度。需安装官方 `gemini` CLI，完成交互式登录及项目设置。

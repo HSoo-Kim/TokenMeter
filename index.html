@@ -6,6 +6,7 @@
 <style>
   :root {
     --bg: #15161c; --card: #1d1f28; --card-hi: #23262f; --line: #2b2e3b; --track: #2c2f3d;
+    --mark-bg: #252834; --mark-line: rgba(255,255,255,.08); --press: #2c303d; --focus: #7da6ff;
     --fg: #eef0f6; --mute: #8d92a6; --dim: #5d6273;
     --ok: #34d399; --warn: #fbbf24; --bad: #f87171;
     --codex: #a5b4fc; --claude: #e8916f; --gemini: #8ab4f8; --lbl: #ffb04a;
@@ -13,6 +14,7 @@
   }
   :root[data-theme="light"] {
     --bg: #ffffff; --card: #f5f6f9; --card-hi: #eaecf2; --line: #e1e4ec; --track: #e3e5ec;
+    --mark-bg: #ffffff; --mark-line: var(--line); --press: #dde0ea; --focus: #0071e3;
     --fg: #15161c; --mute: #6b7085; --dim: #979bad;
     --ok: #0ea472; --warn: #d97706; --bad: #dc3d3d;
     --codex: #4f5fd6; --claude: #c2653f; --gemini: #2459b7; --lbl: #d97a00;
@@ -25,20 +27,44 @@
     color: var(--fg); -webkit-font-smoothing: antialiased; user-select: none; overflow: hidden;
   }
   .shell { background: var(--bg); border: 1px solid var(--line); border-radius: 16px; overflow: hidden; box-shadow: var(--shadow); display: flex; flex-direction: column; max-height: 100dvh; }
-  header, footer { flex-shrink: 0; }
+  header, footer, .update-bar { flex-shrink: 0; }
   header { display: flex; align-items: center; gap: 6px; padding: 14px 12px 10px 18px; }
   header h1 { flex: 1; font-size: 14px; font-weight: 650; letter-spacing: .1px; }
   header h1 span { color: var(--mute); font-weight: 400; font-size: 11.5px; margin-left: 8px; }
   .ib {
     width: 28px; height: 28px; border: 0; border-radius: 8px; background: transparent; color: var(--mute);
     display: grid; place-items: center; cursor: pointer; font-size: 15px; line-height: 1;
+    touch-action: manipulation;
+    transition: transform 90ms ease-out, background-color 120ms ease-out, color 120ms ease-out;
   }
   .ib:hover { background: var(--card-hi); color: var(--fg); }
+  .ib:active, .ib.pressed { transform: scale(.94); background: var(--press); color: var(--fg); transition: transform 60ms ease-out; }
   #lang { width: auto; padding: 0 5px 0 7px; gap: 1px; grid-auto-flow: column; font-size: 11px; font-weight: 700; letter-spacing: .3px; }
   #lang .caret { width: 11px; height: 11px; stroke-width: 2.4; opacity: .75; }
   .ib.spin svg { animation: spin .8s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+  .update-bar { padding: 0 12px 8px; }
+  .update-bar[hidden], .update-btn[hidden] { display: none; }
+  .update-btn {
+    width: 100%; min-height: 30px; padding: 5px 12px; border-radius: 9px;
+    border: 1px solid color-mix(in srgb, var(--focus) 52%, var(--line));
+    background: color-mix(in srgb, var(--focus) 16%, var(--card));
+    color: var(--fg); font: inherit; font-size: 12px; font-weight: 600;
+    display: flex; align-items: center; justify-content: center; gap: 7px;
+    cursor: pointer; touch-action: manipulation; white-space: nowrap;
+    transition: transform 90ms ease-out, background-color 120ms ease-out, border-color 120ms ease-out;
+  }
+  .update-btn svg { width: 14px; height: 14px; color: var(--focus); flex: none; }
+  .update-btn:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--focus) 24%, var(--card));
+    border-color: color-mix(in srgb, var(--focus) 72%, var(--line));
+  }
+  .update-btn:active:not(:disabled), .update-btn.pressed:not(:disabled) {
+    transform: scale(.98); background: var(--press); transition: transform 60ms ease-out;
+  }
+  .update-btn:disabled { opacity: .68; cursor: default; transform: none; }
 
   .list { display: flex; flex-direction: column; gap: 8px; padding: 0 12px 12px; overflow-y: auto; min-height: 0; scrollbar-width: thin; scrollbar-color: var(--line) var(--bg); }
   .card { flex-shrink: 0; }
@@ -49,10 +75,19 @@
   }
   .list.dragging .card:not(.drag) { opacity: .72; }
   .top { display: flex; align-items: center; gap: 10px; }
-  .mark { width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center; font-weight: 700; font-size: 11.5px; letter-spacing: .3px; flex: none; }
-  .mark.codex { background: color-mix(in srgb, var(--codex) 14%, transparent); color: var(--codex); }
-  .mark.claude { background: color-mix(in srgb, var(--claude) 14%, transparent); color: var(--claude); }
-  .mark.gemini, .mark.gemini-web, .mark.antigravity { background: color-mix(in srgb, var(--gemini) 14%, transparent); color: var(--gemini); }
+  .mark {
+    width: 30px; height: 30px; border-radius: 9px; display: grid; place-items: center;
+    font-weight: 700; font-size: 11px; letter-spacing: .3px; flex: none;
+    background: var(--mark-bg); border: 1px solid var(--mark-line);
+  }
+  .mark img { width: 20px; height: 20px; object-fit: contain; display: block; pointer-events: none; user-select: none; }
+  .mark.antigravity img { width: 22px; height: 22px; }
+  .mark.fallback { border-color: transparent; }
+  .mark.fallback img { display: none; }
+  .mark.fallback::after { content: attr(data-fallback); }
+  .mark.fallback.codex { background: color-mix(in srgb, var(--codex) 14%, transparent); color: var(--codex); }
+  .mark.fallback.claude { background: color-mix(in srgb, var(--claude) 14%, transparent); color: var(--claude); }
+  .mark.fallback.gemini, .mark.fallback.gemini-web, .mark.fallback.antigravity { background: color-mix(in srgb, var(--gemini) 14%, transparent); color: var(--gemini); }
   .who { flex: 1; min-width: 0; }
   .name { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .meta { color: var(--mute); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -68,23 +103,56 @@
   .val b::after { content: " " attr(data-left); font-size: 10.5px; font-weight: 500; color: var(--mute); }
   .val small { display: block; color: var(--lbl); font-weight: 600; font-size: 11px; font-variant-numeric: tabular-nums; }
 
-  .note { margin-top: 8px; font-size: 11px; color: var(--warn); display: flex; gap: 6px; align-items: center; }
+  .note { margin-top: 8px; font-size: 11px; color: var(--warn); display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; word-break: keep-all; }
   .note.err { color: var(--bad); }
   .empty { margin-top: 8px; display: flex; align-items: center; justify-content: space-between; color: var(--mute); font-size: 12px; }
   .empty span { min-width: 0; overflow-wrap: anywhere; word-break: keep-all; }
   .empty .btn { flex-shrink: 0; margin-left: 8px; }
-  .btn { border: 1px solid var(--line); background: var(--card-hi); color: var(--fg); border-radius: 8px; padding: 5px 11px; font: inherit; font-size: 12px; cursor: pointer; }
+  .btn {
+    border: 1px solid var(--line); background: var(--card-hi); color: var(--fg); border-radius: 8px;
+    padding: 5px 11px; font: inherit; font-size: 12px; cursor: pointer; touch-action: manipulation;
+    transition: transform 90ms ease-out, background-color 120ms ease-out, filter 120ms ease-out;
+  }
   .btn:hover { filter: brightness(1.08); }
+  .btn:active, .btn.pressed { transform: scale(.97); background: var(--press); filter: none; transition: transform 60ms ease-out; }
 
   footer { display: flex; justify-content: space-between; align-items: center; padding: 0 18px 12px; color: var(--dim); font-size: 11px; }
   kbd {
     font: inherit; font-size: 10.5px; padding: 1px 6px; border-radius: 4px; background: var(--card-hi); color: var(--mute);
-    border: 1px solid var(--line); cursor: pointer;
+    border: 1px solid var(--line); cursor: pointer; touch-action: manipulation;
+    transition: transform 90ms ease-out, background-color 120ms ease-out, color 120ms ease-out, border-color 120ms ease-out;
   }
   kbd:hover { color: var(--fg); }
+  kbd:active, kbd.pressed { transform: scale(.96); background: var(--press); color: var(--fg); transition: transform 60ms ease-out; }
   kbd.rec { color: var(--fg); border-color: var(--codex); animation: pulse 1s ease-in-out infinite; }
   kbd.err { color: var(--bad); border-color: var(--bad); }
   @keyframes pulse { 50% { opacity: .5; } }
+
+  .ib:focus-visible, .btn:focus-visible, .update-btn:focus-visible, kbd:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .ib, .btn, .update-btn, kbd, .bar i { transition: none; }
+    .ib:active, .ib.pressed, .btn:active, .btn.pressed, .update-btn:active, .update-btn.pressed, kbd:active, kbd.pressed { transform: none; }
+    .ib.spin svg { animation: none; }
+    #refresh.spin {
+      position: relative; color: var(--focus);
+      background: color-mix(in srgb, var(--focus) 14%, transparent);
+      box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--focus) 55%, transparent);
+    }
+    #refresh.spin::after {
+      content: ""; position: absolute; top: 3px; right: 3px; width: 5px; height: 5px;
+      border-radius: 50%; background: var(--focus);
+    }
+    kbd.rec {
+      animation: none; color: var(--fg); border-color: var(--focus);
+      background: color-mix(in srgb, var(--focus) 16%, var(--card-hi));
+      box-shadow: 0 0 0 1px color-mix(in srgb, var(--focus) 45%, transparent);
+    }
+    kbd.rec::before {
+      content: ""; display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+      background: var(--focus); margin-right: 5px; vertical-align: 1px;
+    }
+  }
 </style>
 </head>
 <body>
@@ -97,8 +165,14 @@
     <button class="ib" id="refresh"><svg viewBox="0 0 24 24"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
     <button class="ib" id="close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
   </header>
+  <div class="update-bar" id="updateBar" hidden>
+    <button type="button" class="update-btn" id="updateBtn" hidden disabled>
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 12-4-4m4 4 4-4M5 20h14"/></svg>
+      <span id="updateLabel"></span>
+    </button>
+  </div>
   <div class="list" id="list"></div>
-  <footer><span id="updated"></span><span><kbd id="hotkey"></kbd> <span id="hotkeyLabel"></span></span></footer>
+  <footer><span id="updated"></span><span><kbd id="hotkey" tabindex="0" role="button"></kbd> <span id="hotkeyLabel"></span></span></footer>
 </div>
 <script>
   const $ = s => document.querySelector(s);
@@ -109,7 +183,13 @@
     const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
     return d ? `${d}${T.d} ${h}${T.h}` : h ? `${h}${T.h} ${m}${T.m}` : `${m}${T.m}`;
   };
-  const PROVIDER = { codex: ['GPT', 'Codex'], claude: ['CL', 'Claude'], gemini: ['GM', 'Gemini CLI'], 'gemini-web': ['GM', 'Gemini Web'], antigravity: ['AG', 'Antigravity'] };
+  const PROVIDER = {
+    codex: { abbr: 'CDX', name: 'Codex', icon: 'assets/marks/codex.png' },
+    claude: { abbr: 'CL', name: 'Claude', icon: 'assets/marks/claude.svg' },
+    gemini: { abbr: 'GM', name: 'Gemini CLI', icon: 'assets/marks/gemini.png' },
+    'gemini-web': { abbr: 'GM', name: 'Gemini Web', icon: 'assets/marks/gemini.png' },
+    antigravity: { abbr: 'AG', name: 'Antigravity', icon: 'assets/marks/antigravity.png' },
+  };
   // macOS shows accelerators as ⌃⌥⇧⌘ symbols; the stored accelerator text stays Electron's
   const MAC = api.platform === 'darwin';
   const MODS = MAC ? '⌃ / ⌥ / ⇧ / ⌘' : 'Ctrl / Alt / Shift';
@@ -121,16 +201,19 @@
       left: 'left', resetsIn: d => `resets in ${d}`, noUsage: 'No usage data', loginRequired: 'Login required', login: 'Log in',
       openClose: 'open / close', hotkeyHint: 'Click, then press a new combo', pressCombo: 'Press a combo…', needMod: `Needs ${MODS}`,
       themeTitle: 'Theme', addTitle: 'Add account', refreshTitle: 'Refresh', closeTitle: 'Close (Esc)', menuTitle: 'Account menu',
+      updateBtn: tag => `Update to ${tag}`, updating: 'Updating…', updateTitle: tag => `Install TokenMeter ${tag}`,
       d: 'd', h: 'h', m: 'm', locale: 'en-US' },
     zh: { langMark: '中', connected: n => `已连接 ${n}`, loading: '加载中…', updated: t => `更新于 ${t}`,
       left: '剩余', resetsIn: d => `${d}后重置`, noUsage: '暂无用量数据', loginRequired: '需要登录', login: '登录',
       openClose: '打开/关闭', hotkeyHint: '点击后按下新的组合键', pressCombo: '请按组合键…', needMod: `需含 ${MODS}`,
       themeTitle: '主题', addTitle: '添加账号', refreshTitle: '刷新', closeTitle: '关闭 (Esc)', menuTitle: '账号菜单',
+      updateBtn: tag => `更新到 ${tag}`, updating: '正在更新…', updateTitle: tag => `安装 TokenMeter ${tag}`,
       d: '天', h: '小时', m: '分', locale: 'zh-CN' },
     ko: { langMark: '한', connected: n => `${n} 연결됨`, loading: '불러오는 중…', updated: t => `업데이트 ${t}`,
       left: '남음', resetsIn: d => `${d} 후 초기화`, noUsage: '사용량 정보 없음', loginRequired: '로그인 필요', login: '로그인',
       openClose: '열기/닫기', hotkeyHint: '클릭 후 새 키 조합 입력', pressCombo: '키 조합 입력…', needMod: `${MODS} 포함 필요`,
       themeTitle: '테마', addTitle: '계정 추가', refreshTitle: '새로고침', closeTitle: '닫기 (Esc)', menuTitle: '계정 메뉴',
+      updateBtn: tag => `${tag} 업데이트`, updating: '업데이트 중…', updateTitle: tag => `TokenMeter ${tag} 업데이트 설치`,
       d: '일', h: '시간', m: '분', locale: 'ko-KR' },
   };
   let T = I18N.en;
@@ -140,16 +223,46 @@
   };
 
   let data = [], theme = 'dark', lang = 'en', hotkey = 'Ctrl+Alt+U';
+  let updateInfo = null, updatePending = false;
+  const updateBar = $('#updateBar'), updateBtn = $('#updateBtn'), updateLabel = $('#updateLabel');
+
+  function validUpdate(u) {
+    return u && typeof u.tag === 'string' && /^v?\d+\.\d+\.\d+$/i.test(u.tag) ? u : null;
+  }
+  function renderUpdate() {
+    if (!updateInfo) {
+      updateBar.hidden = true;
+      updateBtn.hidden = true;
+      updateBtn.disabled = true;
+      updateBtn.setAttribute('aria-busy', 'false');
+      updateLabel.textContent = '';
+      updateBtn.title = '';
+      return;
+    }
+    const busy = Boolean(updateInfo.installing || updatePending);
+    updateBar.hidden = false;
+    updateBtn.hidden = false;
+    updateBtn.disabled = busy;
+    updateBtn.setAttribute('aria-busy', busy ? 'true' : 'false');
+    updateLabel.textContent = busy ? T.updating : T.updateBtn(updateInfo.tag);
+    updateBtn.title = busy ? T.updating : T.updateTitle(updateInfo.tag);
+  }
+
   function card(a) {
-    const [mark, pname] = PROVIDER[a.type] || ['?', a.type];
+    const p = PROVIDER[a.type] || { abbr: '?', name: a.type, icon: '' };
+    const markEl = p.icon
+      ? `<div class="mark ${esc(a.type)}" data-fallback="${esc(p.abbr)}"><img src="${esc(p.icon)}" alt="" width="20" height="20" draggable="false"></div>`
+      : `<div class="mark fallback ${esc(a.type)}" data-fallback="${esc(p.abbr)}"></div>`;
     const head = `<div class="top">
-        <div class="mark ${a.type}">${mark}</div>
-        <div class="who"><div class="name">${esc(a.name || a.id)}</div><div class="meta">${esc(pname)}${a.name ? ' · ' + esc(a.id) : ''}</div></div>
+        ${markEl}
+        <div class="who"><div class="name">${esc(a.name || a.id)}</div><div class="meta">${esc(p.name)}${a.name ? ' · ' + esc(a.id) : ''}</div></div>
         ${a.plan ? `<span class="badge">${esc(a.plan)}</span>` : ''}
         <button class="ib" data-menu="${esc(a.id)}" title="${esc(T.menuTitle)}"><svg viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg></button>
       </div>`;
     if (!a.loggedIn) {
-      return `<div class="card" data-id="${esc(a.id)}">${head}<div class="empty"><span>${esc(a.error || T.loginRequired)}</span><button class="btn" data-menu="${esc(a.id)}">${esc(T.login)}</button></div></div>`;
+      const msg = a.loading ? T.loading : (a.error || T.loginRequired);
+      const btn = a.loading ? '' : `<button class="btn" data-menu="${esc(a.id)}">${esc(T.login)}</button>`;
+      return `<div class="card" data-id="${esc(a.id)}">${head}<div class="empty"><span>${esc(msg)}</span>${btn}</div></div>`;
     }
     const wins = (a.windows || []).map(w => {
       const left = Math.max(0, Math.min(100, 100 - w.usedPct));
@@ -157,16 +270,19 @@
         <div class="bar"><i style="width:${left}%"></i></div>
         <div class="val"><b data-left="${esc(T.left)}">${Math.round(left)}%</b>${Number.isFinite(w.resetsAt) ? `<small>${esc(T.resetsIn(until(w.resetsAt)))}</small>` : ''}</div></div>`;
     }).join('') || (a.error ? '' : `<div class="empty"><span>${esc(T.noUsage)}</span></div>`);
-    const note = a.error ? `<div class="note ${a.soft ? '' : 'err'}">${esc(a.error)}</div>` : '';
+    const staleTime = a.error && a.updatedAt ? ` · ${T.updated(new Date(a.updatedAt).toLocaleTimeString(T.locale, { hour: '2-digit', minute: '2-digit' }))}` : '';
+    const note = a.error ? `<div class="note ${a.soft ? '' : 'err'}">${esc(a.error + staleTime)}</div>` : '';
     return `<div class="card" data-id="${esc(a.id)}">${head}<div class="wins">${wins}</div>${note}</div>`;
   }
   function render() {
     if (drag) return;                            // never rebuild the list while a card is held
+    renderUpdate();
     $('#list').innerHTML = data.map(card).join('');
     const ts = Math.max(0, ...data.map(a => a.updatedAt || 0));
     $('#updated').textContent = ts ? T.updated(new Date(ts).toLocaleTimeString(T.locale, { hour: '2-digit', minute: '2-digit' })) : T.loading;
     $('#sub').textContent = T.connected(`${data.filter(a => a.loggedIn).length}/${data.length}`);
-    requestAnimationFrame(() => api.resize(document.querySelector('header').offsetHeight + list.scrollHeight + document.querySelector('footer').offsetHeight + 4));
+    const updateH = updateBar.hidden ? 0 : updateBar.offsetHeight;
+    requestAnimationFrame(() => api.resize(document.querySelector('header').offsetHeight + updateH + list.scrollHeight + document.querySelector('footer').offsetHeight + 4));
   }
   function applyTheme(t) {
     theme = t; document.documentElement.dataset.theme = t;
@@ -181,19 +297,55 @@
     $('#hotkeyLabel').textContent = T.openClose;
     hk.title = T.hotkeyHint;
     $('#add').title = T.addTitle; $('#refresh').title = T.refreshTitle; $('#close').title = T.closeTitle;
+    renderUpdate();
   }
+  const setSpin = on => { const r = $('#refresh'); r.classList.toggle('spin', on); r.setAttribute('aria-busy', on ? 'true' : 'false'); };
   api.onState(s => {
-    data = s.list; hotkey = s.hotkey; applyLang(s.lang); applyTheme(s.theme || 'dark');
+    data = s.list; hotkey = s.hotkey;
+    updateInfo = validUpdate(s.update);
+    if (!updateInfo || !updateInfo.installing) updatePending = false;
+    applyLang(s.lang); applyTheme(s.theme || 'dark');
     if (!recording) hk.textContent = keyLabel(hotkey);
-    $('#refresh').classList.remove('spin'); render();
+    setSpin(data.some(a => a.loading)); render();
   });
   setInterval(render, 30000);
 
   $('#theme').onclick = () => api.setTheme(theme === 'dark' ? 'light' : 'dark');
   $('#lang').onclick = () => api.langMenu();
-  $('#refresh').onclick = () => { $('#refresh').classList.add('spin'); api.refresh(); };
+  $('#refresh').onclick = () => { setSpin(true); api.refresh(); };
   $('#add').onclick = () => api.addMenu();
   $('#close').onclick = () => api.hide();
+  updateBtn.onclick = async () => {
+    if (!updateInfo || updateInfo.installing || updatePending) return;
+    updatePending = true;
+    renderUpdate();
+    try {
+      const res = await api.installUpdate();
+      if (res && res.started === false && !updateInfo?.installing) {
+        updatePending = false;
+        renderUpdate();
+      }
+    } catch {
+      updatePending = false;
+      renderUpdate();
+    }
+  };
+  $('#list').addEventListener('error', e => {
+    if (e.target?.tagName === 'IMG') e.target.closest('.mark')?.classList.add('fallback');
+  }, true);
+  let pressedEl = null;
+  const clearPressed = () => { if (pressedEl) { pressedEl.classList.remove('pressed'); pressedEl = null; } };
+  document.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    const ctrl = e.target.closest('.ib, .btn, .update-btn, kbd');
+    if (!ctrl || ctrl.disabled) return;
+    clearPressed();
+    pressedEl = ctrl;
+    ctrl.classList.add('pressed');
+  });
+  addEventListener('pointerup', clearPressed);
+  addEventListener('pointercancel', clearPressed);
+  addEventListener('blur', clearPressed);
   $('#list').addEventListener('click', e => {
     if (dragged) return;                       // the pointerup that ended a drag must not open a menu
     const b = e.target.closest('[data-menu]');
@@ -260,10 +412,15 @@
     PageUp: 'PageUp', PageDown: 'PageDown', Insert: 'Insert', Delete: 'Delete', Backspace: 'Backspace', Tab: 'Tab', Enter: 'Enter' };
   const keyName = c => /^Key[A-Z]$/.test(c) ? c[3] : /^Digit\d$/.test(c) ? c[5] : /^F\d{1,2}$/.test(c) ? c : KEYS[c];
   let recording = false;
-  const stopRec = (text, err) => { recording = false; hk.className = err ? 'err' : ''; hk.textContent = text; if (err) setTimeout(() => { hk.className = ''; hk.textContent = keyLabel(hotkey); }, 2000); };
-  hk.onclick = () => { if (recording) return; recording = true; hk.className = 'rec'; hk.textContent = T.pressCombo; };
+  const startRec = () => { if (recording) return; recording = true; hk.className = 'rec'; hk.setAttribute('aria-pressed', 'true'); hk.textContent = T.pressCombo; };
+  const stopRec = (text, err) => { recording = false; hk.className = err ? 'err' : ''; hk.setAttribute('aria-pressed', 'false'); hk.textContent = text; if (err) setTimeout(() => { hk.className = ''; hk.textContent = keyLabel(hotkey); }, 2000); };
+  hk.onclick = startRec;
   addEventListener('keydown', async e => {
-    if (!recording) { if (e.key === 'Escape') api.hide(); return; }
+    if (!recording) {
+      if (e.key === 'Escape') { api.hide(); return; }
+      if (e.target === hk && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); startRec(); }
+      return;
+    }
     e.preventDefault();
     if (e.key === 'Escape') return stopRec(keyLabel(hotkey));
     const key = keyName(e.code);

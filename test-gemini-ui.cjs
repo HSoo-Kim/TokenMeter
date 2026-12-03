@@ -15,7 +15,7 @@ const list = [
   { id: 'gemini-web-1', type: 'gemini-web', name: 'web@example.com', loggedIn: true, plan: 'AI Pro',
     windows: [{ label: '5시간', usedPct: 25, resetsAt: 2000000000000 }, { label: '주간', usedPct: 60, resetsAt: 2000001000000 }] },
   { id: 'antigravity-1', type: 'antigravity', name: 'developer@example.com', loggedIn: true,
-    windows: [{ label: 'Gemini 3.1 Pro (High) preview model', usedPct: 0 }, { label: 'Claude Opus 4.7', usedPct: 100, resetsAt: 2000000000000 }] },
+    windows: [{ label: 'Gemini 3.1 Pro (High) preview model', usedPct: 0 }, { label: 'Gemini 2.5 Flash', usedPct: 100, resetsAt: 2000000000000 }] },
   { id: 'gemini-1', type: 'gemini', loggedIn: false,
     error: '기존 Code Assist 라이선스 로그인이 필요합니다. 개인 구독은 Antigravity를 사용하세요.' },
   { id: 'codex-1', type: 'codex', name: 'codex@example.com', loggedIn: true, windows: [{ label: '주간', usedPct: 23 }] },

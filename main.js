@@ -1,9 +1,10 @@
-const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, nativeTheme, globalShortcut, ipcMain, screen, shell, dialog } = require('electron');
+const { app, BrowserWindow, Tray, Menu, Notification, nativeImage, nativeTheme, globalShortcut, ipcMain, screen, shell, dialog, powerMonitor } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
 const { spawn } = require('node:child_process');
 const providers = require('./providers');
+const { createPoller } = require('./poller');
 const i18n = require('./i18n');
 const updates = require('./updates');
 const { net } = require('electron');
@@ -17,6 +18,19 @@ if (!app.requestSingleInstanceLock()) app.quit();
 // ---- config ---------------------------------------------------------------
 // userData, because __dirname is inside the read-only asar in a packaged build
 const CFG_FILE = path.join(app.getPath('userData'), 'config.json');
+const LOG_FILE = path.join(app.getPath('userData'), 'lifecycle.log');
+function log(event, details) {
+  try {
+    fs.mkdirSync(path.dirname(LOG_FILE), { recursive: true });
+    fs.appendFileSync(LOG_FILE, JSON.stringify({ time: new Date().toISOString(), pid: process.pid, event, details }) + '\n');
+  } catch (error) { console.error('Unable to write lifecycle log:', error.message); }
+}
+log('start', { version: app.getVersion(), electron: process.versions.electron });
+process.on('uncaughtExceptionMonitor', error => log('uncaught-exception', error.stack));
+process.on('warning', warning => log('warning', warning.stack));
+process.on('exit', code => log('exit', { code }));
+app.on('render-process-gone', (_, __, details) => log('render-process-gone', details));
+app.on('child-process-gone', (_, details) => log('child-process-gone', details));
 const DEFAULT_CFG = {
   hotkey: 'Ctrl+Alt+U',
   theme: 'dark',
@@ -35,10 +49,16 @@ const saveCfg = () => fs.writeFileSync(CFG_FILE, JSON.stringify(cfg, null, 2));
 if (firstRun) saveCfg();
 
 // ---- state / polling -------------------------------------------------------
-const state = {};     // id -> last known result
-const notBefore = {}; // id -> ms; rate-limit backoff
 let availableUpdate = null, checkingUpdate = false, installingUpdate = false, notifiedUpdate = null;
-let win, tray, trayContext, polling = false, suppressHide = false;
+let win, tray, trayContext, suppressHide = false, quitting = false;
+const poller = createPoller({
+  providers,
+  getAccounts: () => cfg.accounts,
+  getLang: () => cfg.lang,
+  i18n,
+  onUpdate: () => { if (tray) push(); },
+});
+const { state } = poller;
 
 // TOKENMETER_DEMO fills the window with fake accounts, for docs screenshots
 const DEMO = process.env.TOKENMETER_DEMO && [
@@ -52,23 +72,9 @@ const DEMO = process.env.TOKENMETER_DEMO && [
               { label: i18n(cfg.lang).weekly + ' Opus', usedPct: 87, resetsAt: Date.now() + 3.8 * 864e5 }] },
 ];
 
-async function poll(force = false) {
+async function poll(options = false) {
   if (DEMO) { DEMO.forEach(d => { state[d.id] = d; }); cfg.accounts = DEMO.map(({ id, type }) => ({ id, type, home: `~/.${id}` })); return push(); }
-  if (polling) return;
-  polling = true;
-  await Promise.all(cfg.accounts.map(async a => {
-    if (!force && notBefore[a.id] > Date.now()) return;
-    const prev = state[a.id] || {};
-    try {
-      state[a.id] = { ...a, ...(await providers[a.type].fetch(providers.expand(a.home), cfg.lang)), soft: false, updatedAt: Date.now() };
-    } catch (e) {
-      if (e.retryAfter) notBefore[a.id] = Date.now() + e.retryAfter * 1000;
-      state[a.id] = { ...a, ...prev, loggedIn: true, soft: !!e.retryAfter, error: e.retryAfter ? i18n(cfg.lang).rateLimited(e.retryAfter) : e.message };
-    }
-  }));
-  for (const id of Object.keys(state)) if (!cfg.accounts.some(a => a.id === id)) delete state[id];
-  polling = false;
-  push();
+  return poller.poll(options);
 }
 
 const LANGS = ['en', 'zh', 'ko'];
@@ -77,7 +83,7 @@ function trayMenu() {
   const t = i18n(cfg.lang);
   trayContext = Menu.buildFromTemplate([
     { label: t.trayOpenClose, click: toggle },
-    { label: t.trayRefresh, click: () => poll(true) },
+    { label: t.trayRefresh, click: () => poll({ force: true, onDemand: true }) },
     { type: 'separator' },
     { label: t.trayAutostart, type: 'checkbox', checked: isAutostart(), enabled: canAutostart, click: m => autostart(m.checked) },
     { label: t.trayOpenConfig, click: () => shell.openPath(CFG_FILE) },
@@ -96,14 +102,38 @@ function trayMenu() {
   if (!MAC) tray.setContextMenu(trayContext);
 }
 
+const updateState = () => (availableUpdate
+  ? { tag: availableUpdate.tag, version: availableUpdate.version, installing: installingUpdate }
+  : null);
+
+function sendState() {
+  if (!win || win.isDestroyed()) return;
+  const list = cfg.accounts.map(a => state[a.id] || a);
+  win.webContents.send('state', { list, hotkey: cfg.hotkey, theme: cfg.theme, lang: cfg.lang, update: updateState() });
+}
+
+function syncUpdateUI() {
+  sendState();
+  if (tray) trayMenu();
+}
+
 function push() {
   const list = cfg.accounts.map(a => state[a.id] || a);
-  win?.webContents.send('state', { list, hotkey: cfg.hotkey, theme: cfg.theme, lang: cfg.lang });
+  if (win && !win.isDestroyed()) {
+    win.webContents.send('state', { list, hotkey: cfg.hotkey, theme: cfg.theme, lang: cfg.lang, update: updateState() });
+  }
+  if (!tray) return;
   const used = list.flatMap(s => (s.windows || []).map(w => w.usedPct));
   const worst = used.length ? Math.max(...used) : null;
   tray.setImage(icon(worst));
   const t = i18n(cfg.lang);
-  tray.setToolTip(list.map(s => `${s.name || s.id}: ${s.loggedIn ? (s.windows || []).map(w => `${w.label} ${Math.round(100 - w.usedPct)}% ${t.left}`).join(' · ') || '-' : t.loginRequired}`).join('\n'));
+  tray.setToolTip(list.map(s => {
+    const p = providers[s.type];
+    const summary = s.loggedIn
+      ? (s.windows || []).map(w => `${w.label} ${Math.round(100 - w.usedPct)}% ${t.left}`).join(' · ') || '-'
+      : (p?.onDemand && !s.error && !s.updatedAt ? t.antigravityOpenToCheck : t.loginRequired);
+    return `${s.name || s.id}: ${summary}`;
+  }).join('\n'));
   trayMenu();
 }
 
@@ -115,7 +145,7 @@ function updateNotice(content, iconType = 'info') {
 async function checkForUpdate(manual = false) {
   if (checkingUpdate || installingUpdate || (!manual && !cfg.checkForUpdates)) return;
   checkingUpdate = true;
-  trayMenu();
+  if (tray) trayMenu();
   try {
     availableUpdate = await updates.check(app.getVersion(), (url, init) => net.fetch(url, init));
     const t = i18n(cfg.lang);
@@ -128,14 +158,15 @@ async function checkForUpdate(manual = false) {
     if (manual) updateNotice(i18n(cfg.lang).updateCheckFailed, 'warning');
   } finally {
     checkingUpdate = false;
-    trayMenu();
+    syncUpdateUI();
   }
 }
 async function installUpdate() {
-  if (!availableUpdate || installingUpdate) return;
+  if (!availableUpdate || installingUpdate) return { started: false };
   installingUpdate = true;
-  trayMenu();
+  syncUpdateUI();
   let restart = false;
+  let failed = false;
   try {
     if (!app.isPackaged || !availableUpdate.installer) {
       await shell.openExternal(availableUpdate.url);
@@ -147,13 +178,15 @@ async function installUpdate() {
       restart = true;
     }
   } catch (error) {
+    failed = true;
     console.error('Update install failed:', error.message);
     updateNotice(i18n(cfg.lang).updateInstallFailed, 'warning');
   } finally {
     installingUpdate = false;
-    trayMenu();
+    syncUpdateUI();
   }
   if (restart) app.quit();
+  return { started: true, restart, failed };
 }
 
 // ---- tray icon: ring gauge rendered to PNG ---------------------------------
@@ -191,6 +224,7 @@ function icon(usedPct) {
 // ---- window ----------------------------------------------------------------
 const W = 400;
 function place(h) {
+  if (!win || win.isDestroyed()) return;
   if (MAC) {
     // drop down from the menu bar icon, on the display that holds it
     const t = tray.getBounds();
@@ -204,24 +238,32 @@ function place(h) {
   win.setBounds({ x: wa.x + wa.width - W - 12, y: wa.y + wa.height - H - 12, width: W, height: H });
 }
 function toggle() {
+  if (!win || win.isDestroyed()) return;
   if (win.isVisible()) return hidePanel();
+  sendState();
   place(win.getBounds().height);
   win.show(); win.focus();
-  poll(true);
+  poll({ force: true, onDemand: true });
 }
 // macOS: also deactivate, so focus returns to the app that had it before the panel opened
 function hidePanel() {
+  if (!win || win.isDestroyed()) return;
   win.hide();
   if (MAC) app.hide();
 }
 
 // ---- login / logout ----------------------------------------------------------
 async function login(a) {
-  const home = providers.expand(a.home), p = providers[a.type], t = i18n(cfg.lang);
-  fs.mkdirSync(home, { recursive: true });
+  const home = a.home ? providers.expand(a.home) : '', p = providers[a.type], t = i18n(cfg.lang);
+  if (!p.shared && home) fs.mkdirSync(home, { recursive: true });
   if (p.login) {
-    try { await p.login(home, cfg.lang); await poll(true); }
-    catch (error) { state[a.id] = { ...a, loggedIn: false, error: error.message }; push(); }
+    try { await p.login(home, cfg.lang); await poll({ force: true, onDemand: !!p.onDemand }); }
+    catch (error) {
+      const prev = state[a.id] || {};
+      const hasStale = Boolean(prev.loggedIn && Array.isArray(prev.windows) && prev.windows.length);
+      state[a.id] = { ...a, ...prev, loggedIn: hasStale, loading: false, error: error.message };
+      push();
+    }
     return;
   }
   if (MAC) openTerminal(t.loginTitle(a.id), p.loginCmd, p.env(home), t.loginDone);
@@ -236,7 +278,7 @@ async function login(a) {
     busy = true;
     const changed = await stamp().then(now => now !== before, () => true);
     busy = false;
-    if (changed || ++n > 150) { clearInterval(timer); poll(true); }
+    if (changed || ++n > 150) { clearInterval(timer); poll({ force: true, onDemand: false }); }
   }, 2000);
 }
 // macOS: run the CLI login in Terminal from a self-deleting .command script in the per-user temp folder
@@ -251,7 +293,7 @@ function openTerminal(title, command, env, done) {
   spawn('/usr/bin/open', ['-a', 'Terminal', file], { detached: true, stdio: 'ignore' }).unref();
 }
 async function logout(a) {
-  const p = providers[a.type], home = providers.expand(a.home), f = p.credFile(home), t = i18n(cfg.lang);
+  const p = providers[a.type], home = a.home ? providers.expand(a.home) : '', f = p.credFile ? p.credFile(home) : '', t = i18n(cfg.lang);
   const service = p.keychainService?.(home);
   suppressHide = true;
   const { response } = await dialog.showMessageBox(win, {
@@ -263,16 +305,23 @@ async function logout(a) {
   if (response === 0) {
     if (p.logout) await p.logout(home);
     else if (p.clear) await p.clear(home);
-    else fs.rmSync(f, { force: true });
-    delete state[a.id]; delete notBefore[a.id]; poll(true);
+    else if (f) fs.rmSync(f, { force: true });
+    poller.clearAccount(a.id); poll({ force: true, onDemand: false });
   }
 }
 function addAccount(type) {
   const p = providers[type];
-  if (p.shared && cfg.accounts.some(a => a.type === type)) return login(cfg.accounts.find(a => a.type === type));
+  if (p.shared && cfg.accounts.some(a => a.type === type)) {
+    const existing = cfg.accounts.find(a => a.type === type);
+    return state[existing.id]?.loggedIn ? poll({ force: true, onDemand: true }) : login(existing);
+  }
   let n = 1; while (cfg.accounts.some(a => a.id === `${type}-${n}`)) n++;
-  const a = { id: `${type}-${n}`, type, home: p.accountHome ? p.accountHome(n) : `~/.${type}-${n}` };
-  cfg.accounts.push(a); saveCfg(); poll(true); login(a);
+  const a = p.shared
+    ? { id: `${type}-${n}`, type }
+    : { id: `${type}-${n}`, type, home: p.accountHome ? p.accountHome(n) : `~/.${type}-${n}` };
+  cfg.accounts.push(a); saveCfg();
+  if (p.shared) { poll({ force: true, onDemand: true }); return; }
+  poll({ force: true, onDemand: false }); login(a);
 }
 const move = (from, to) => { cfg.accounts.splice(to, 0, ...cfg.accounts.splice(from, 1)); saveCfg(); push(); };
 const popup = template => { suppressHide = true; Menu.buildFromTemplate(template).popup({ window: win, callback: () => { suppressHide = false; } }); };
@@ -306,9 +355,11 @@ ipcMain.handle('reorder', (_, ids) => {          // ids: the account order the d
 ipcMain.handle('menu-lang', () => popup(LANG_NAMES.map(([id, label]) => ({
   label, type: 'radio', checked: cfg.lang === id, click: () => { cfg.lang = id; saveCfg(); push(); },
 }))));
-ipcMain.handle('refresh', () => poll(true));
+ipcMain.handle('refresh', () => poll({ force: true, onDemand: true }));
 ipcMain.handle('hide', () => hidePanel());
 ipcMain.handle('resize', (_, h) => place(h));
+// Always route through main's verified installUpdate(); ignore any renderer-supplied arguments.
+ipcMain.handle('install-update', () => installUpdate());
 ipcMain.handle('menu-add', () => { const t = i18n(cfg.lang); popup([
   { label: t.addCodex, click: () => addAccount('codex') },
   { label: t.addClaude, click: () => addAccount('claude') },
@@ -318,22 +369,29 @@ ipcMain.handle('menu-add', () => { const t = i18n(cfg.lang); popup([
 ]); });
 ipcMain.handle('menu', (_, id) => {
   const i = cfg.accounts.findIndex(x => x.id === id), a = cfg.accounts[i], s = state[id] || {}, t = i18n(cfg.lang);
-  popup([
-    { label: providers[a.type].shared ? t.openAntigravity : s.loggedIn ? t.reLoginWeb : t.loginWeb, click: () => login(a) },
-    { label: t.logout, enabled: !!s.loggedIn && !providers[a.type].shared, click: () => logout(a) },
-    { type: 'separator' },
-    { label: t.openCredFolder, click: () => shell.openPath(providers.expand(a.home)) },
+  if (!a) return;
+  const p = providers[a.type];
+  const items = [
+    { label: p?.shared ? t.openAntigravity : s.loggedIn ? t.reLoginWeb : t.loginWeb, click: () => login(a) },
+    { label: t.logout, enabled: !!s.loggedIn && !p?.shared, click: () => logout(a) },
+  ];
+  if (!p?.shared && a.home) {
+    items.push({ type: 'separator' }, { label: t.openCredFolder, click: () => shell.openPath(providers.expand(a.home)) });
+  }
+  items.push(
     { type: 'separator' },
     { label: t.moveUp, enabled: i > 0, click: () => move(i, i - 1) },
     { label: t.moveDown, enabled: i < cfg.accounts.length - 1, click: () => move(i, i + 1) },
     { type: 'separator' },
-    { label: t.removeAccount, click: () => { cfg.accounts = cfg.accounts.filter(x => x.id !== id); saveCfg(); poll(true); } },
-  ]);
+    { label: t.removeAccount, click: () => { cfg.accounts = cfg.accounts.filter(x => x.id !== id); saveCfg(); poller.clearAccount(id); push(); } },
+  );
+  popup(items);
 });
 
 // ---- boot --------------------------------------------------------------------------
 app.whenReady().then(() => {
   if (MAC) app.dock?.hide(); // menu bar only; packaged builds also set LSUIElement
+  for (const event of ['suspend', 'resume', 'lock-screen', 'unlock-screen']) powerMonitor.on(event, () => log(event));
   win = new BrowserWindow({
     // A transparent native window can stop painting after an RDP session switch,
     // even with software rendering. Keep the native surface opaque.
@@ -346,6 +404,13 @@ app.whenReady().then(() => {
   // macOS: open over full-screen apps and on whichever Space is current
   if (MAC) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   win.loadFile(path.join(__dirname, 'index.html'));
+  win.on('close', event => {
+    if (quitting) return;
+    event.preventDefault();
+    hidePanel();
+    log('window-close-hidden');
+  });
+  win.on('session-end', () => log('session-end'));
   win.on('blur', () => { if (!suppressHide) win.hide(); });
   win.webContents.on('did-finish-load', push);
   if (process.env.TOKENMETER_SHOT) win.webContents.on('did-finish-load', () => setTimeout(async () => { // self-check: render once, save PNG, quit
@@ -365,11 +430,15 @@ app.whenReady().then(() => {
   checkForUpdate();
   setInterval(checkForUpdate, 6 * 60 * 60 * 1000);
 
-  if (!globalShortcut.register(cfg.hotkey, toggle)) console.error('hotkey register failed:', cfg.hotkey);
+  const registered = globalShortcut.register(cfg.hotkey, toggle);
+  log('hotkey', { accelerator: cfg.hotkey, registered });
+  if (!registered) console.error('hotkey register failed:', cfg.hotkey);
   if (firstRun && canAutostart) autostart(true);
   app.on('second-instance', () => { if (!win.isVisible()) toggle(); });
 
-  poll(true);
-  setInterval(poll, cfg.pollSeconds * 1000);
+  poll({ force: true, onDemand: false });
+  setInterval(() => poll({ force: false, onDemand: false }), cfg.pollSeconds * 1000);
 });
-app.on('window-all-closed', e => e.preventDefault());
+app.on('before-quit', () => { quitting = true; providers.antigravity.cleanup?.(); log('before-quit'); });
+app.on('will-quit', () => { globalShortcut.unregisterAll(); log('will-quit'); });
+app.on('window-all-closed', e => { e.preventDefault(); log('window-all-closed'); });

@@ -36,7 +36,7 @@ Windows 트레이 및 macOS 메뉴 막대 앱입니다. 표시되는 한도와 �
 | **여러 계정** | 같은 서비스의 계정을 여러 개 추가하고 카드를 끌어 순서를 바꿀 수 있습니다. |
 | **트레이에서 바로 확인** | 트레이·메뉴 막대 아이콘 또는 `Ctrl+Alt+U`(macOS는 `⌃⌥U`)로 열고 닫습니다. 링 게이지는 가장 많이 사용한 한도를 나타내며, 기본 60초마다 갱신합니다. |
 | **내 취향에 맞게** | 다크·라이트 테마, 한국어·영어·중국어, 단축키와 Windows 시작 시 또는 macOS 로그인 시 실행을 설정할 수 있습니다. |
-| **직접 선택하는 업데이트** | 새 버전 알림을 받고 트레이·메뉴 막대 아이콘 메뉴에서 검증된 설치 파일의 업데이트를 시작합니다. |
+| **직접 선택하는 업데이트** | 새 버전 알림을 받고 패널의 업데이트 버튼이나 트레이·메뉴 막대 아이콘 메뉴에서 검증된 업데이트를 시작합니다. |
 
 ## 다운로드
 
@@ -74,16 +74,16 @@ Mac 종류는 Apple 메뉴 → **이 Mac에 관하여**에서 확인할 수 있�
 ### 업데이트
 
 1.3.0부터 시작 시와 6시간마다 GitHub Releases에서 새 안정 버전을 확인한다.
-새 버전이 있으면 Windows 알림과 트레이 우클릭 메뉴의 **v...로 업데이트** 항목이 나타난다.
-누르면 설치 파일을 받고 GitHub 릴리즈 메타데이터의 SHA-256과 크기를 검증한 뒤,
+새 버전이 있으면 OS 알림과 함께 패널 상단의 **v... 업데이트** 버튼(스크롤 없이 바로 표시) 및 트레이 우클릭 메뉴의 **v...로 업데이트** 항목이 나타난다.
+어느 쪽을 눌러도 설치 파일을 받고 GitHub 릴리즈 메타데이터의 SHA-256과 크기를 검증한 뒤,
 같은 폴더에 설치하고 다시 시작한다. 계정 설정과 로그인은 유지한다.
-자동 확인은 알림만 표시하며, 설치는 업데이트 항목을 눌러야 시작된다.
+최신 버전을 사용 중일 때는 버튼이 표시되지 않으며, 자동 확인은 알림만 표시하고 자동으로 다운로드하거나 설치하지 않는다.
 트레이에서 **업데이트 확인**을 직접 실행하거나 **새 버전 자동 확인**을 끌 수도 있다.
-소스 실행 중이거나 검증 가능한 설치 파일이 없는 릴리즈는 릴리즈 페이지를 연다.
+소스 실행 중이거나 검증 가능한 설치 파일이 없는 릴리즈는 공식 릴리즈 페이지를 연다.
 
-1.2.1 이하는 업데이트 기능이 없으므로 1.3.0을 한 번 직접 설치해야 이후 알림을 받을 수 있다.
+1.2.1 이하는 업데이트 기능이 없으므로 1.3.0 이상을 한 번 직접 설치해야 이후 알림을 받을 수 있다.
 
-macOS(1.4.0 이상)에서는 알림 센터로 알리고, 업데이트 항목은 메뉴 막대 아이콘의 우클릭 메뉴에 나타난다.
+macOS(1.4.0 이상)에서는 알림 센터로 알리고, 패널의 업데이트 버튼과 메뉴 막대 아이콘의 우클릭 메뉴에서 같은 검증된 업데이트를 실행할 수 있다.
 Mac의 CPU에 맞는 `TokenMeter-<버전>-mac-<arch>.zip`을 받아 같은 방식으로 검증한 뒤, 설치된 위치의 앱을 교체하고
 다시 연다. 앱이 들어 있는 폴더에 현재 사용자가 쓸 수 있어야 하며, 그렇지 않으면 업데이트는 실패하고 실행 중인 버전이 유지된다.
 
@@ -104,14 +104,14 @@ npm run dist:mac # macOS에서: dist/TokenMeter-<버전>-mac-<arch>.dmg와 .zip 
 
 Codex와 Claude는 CLI가 PC에 저장한 OAuth 자격증명을 읽고, 만료된 토큰은 같은 파일에 갱신한다.
 Gemini 웹은 TokenMeter 전용 브라우저 세션에서 Google에 로그인한다.
-Antigravity는 실행 중인 로컬 언어 서버에서 한도를 읽으며 로그인 자격증명을 복사하지 않는다.
+Antigravity는 패널을 열거나 수동으로 새로고침할 때만 공식 Antigravity CLI(`agy usage --json`)로 Gemini 한도를 읽으며 로그인 자격증명을 읽거나 복사하지 않는다.
 
 | 서비스 | 자격증명 파일 | usage 엔드포인트 |
 |---|---|---|
 | Codex | `<home>/auth.json` | `chatgpt.com/backend-api/wham/usage` |
 | Claude | `<home>/.credentials.json` (macOS: 로그인 키체인) | `api.anthropic.com/api/oauth/usage` |
 | Gemini 웹 | `<home>`의 전용 브라우저 세션 | Gemini 웹 사용량 GraphQL |
-| Antigravity | 실행 중이고 로그인된 로컬 앱 | 인증된 루프백 한도 RPC |
+| Antigravity | 공식 Antigravity CLI(`agy`) 로그인 | `agy usage --json` (패널 열기 / 수동 새로고침) |
 | Gemini CLI (기존 Code Assist 라이선스) | `<home>/oauth_creds.json` | `cloudcode-pa.googleapis.com/v1internal:retrieveUserQuota` |
 
 Claude는 모델별 주간 한도도 내려주므로, API가 값을 주는 동안 `주간 Opus` 같은 행이 함께 표시된다.
@@ -125,9 +125,8 @@ macOS의 Claude Code는 `.credentials.json` 대신 로그인 키체인에 로그
 `+`에서 **Gemini 웹**을 추가하거나 **Antigravity**를 연결한다. 서로 다른 한도이므로 합치지 않는다.
 Gemini 웹은 서버가 반환한 5시간·주간 한도를 표시한다. 열린 창에서 Google 로그인 후 창을 닫으면
 카드가 갱신된다. 계정마다 전용 세션을 사용하며 로그아웃해도 Chrome 로그인은 유지된다.
-Antigravity는 앱을 실행하고 로그인해 두어야 한다. 공유된 앱 계정은 TokenMeter에서 로그아웃할 수 없다.
-응답에 없는 잔여율이나 초기화 시각은 임의로 표시하지 않는다.
-macOS에서는 `/Applications` 또는 `~/Applications`의 `Antigravity.app`이나 `Antigravity IDE.app`을 찾는다.
+Antigravity는 백그라운드에서 주기적으로 폴링하지 않고, 패널을 열거나 새로고침할 때 공식 `agy` CLI(`agy usage --json`)로 Gemini 한도를 읽는다. 먼저 `agy`를 설치하고 로그인해 두어야 하며, 공유 CLI 계정은 TokenMeter에서 로그아웃할 수 없다. 별도 Codex·Claude 카드와 겹치지 않도록 공용 Claude/GPT 풀은 표시하지 않으며, 응답에 없는 잔여율이나 초기화 시각은 임의로 표시하지 않는다.
+Windows에서는 `PATH`, `%LOCALAPPDATA%\agy\bin`, `%ProgramFiles%\agy\bin`에서 `agy.exe`를 찾고, macOS에서는 `PATH`, `~/.local/bin`, `~/.local/agy/bin`, `~/.agy/bin`, `/opt/homebrew/bin`, `/usr/local/bin`에서 `agy`를 찾는다.
 
 개인 계정의 Gemini CLI Google 로그인은 2026년 6월 18일 종료됐다. CLI 항목은 기존 Code Assist
 라이선스 계정용이며 Google AI Pro/Ultra 웹 구독 한도가 아니다. 공식 `gemini` CLI를 설치하고

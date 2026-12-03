@@ -1,14 +1,15 @@
 {
   "name": "tokenmeter",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Windows tray and macOS menu bar monitor for Codex, Claude, Gemini and Antigravity quota",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "test:providers": "node --test test-gemini.cjs test-gemini-web.cjs test-antigravity.cjs",
+    "test:lifecycle": "electron test-lifecycle.cjs",
+    "test:providers": "node --test test-gemini.cjs test-gemini-web.cjs test-antigravity.cjs test-poller.cjs",
     "test:updates": "node --test test-updates.cjs",
     "test:updates-ui": "electron test-updates-ui.cjs",
-    "test:ui": "electron test-gemini-ui.cjs",
+    "test:ui": "electron test-gemini-ui.cjs && electron test-antigravity-ui.cjs",
     "icon": "node build/make-icon.js",
     "dist": "electron-builder --win",
     "dist:mac": "electron-builder --mac --publish never"
@@ -30,6 +31,7 @@
       "main.js",
       "preload.js",
       "providers.js",
+      "poller.js",
       "keychain.js",
       "gemini.js",
       "gemini-web.js",
@@ -37,6 +39,7 @@
       "i18n.js",
       "updates.js",
       "index.html",
+      "assets/marks/*",
       "LICENSE"
     ],
     "win": {

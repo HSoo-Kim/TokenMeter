@@ -12,4 +12,5 @@ contextBridge.exposeInMainWorld('api', {
   setLang: l => ipcRenderer.invoke('set-lang', l),
   langMenu: () => ipcRenderer.invoke('menu-lang'),
   reorder: ids => ipcRenderer.invoke('reorder', ids),
+  installUpdate: () => ipcRenderer.invoke('install-update'),
 });
