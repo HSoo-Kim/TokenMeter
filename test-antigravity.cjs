@@ -12,6 +12,7 @@ const {
   findCli,
   parseUsageJson,
   runUsageCli,
+  terminateChild,
   mapCliError,
   fetchQuota,
   cleanup,
@@ -177,9 +178,204 @@ test('runs official agy usage --json with closed stdin, hidden window, and tmpdi
   assert.deepEqual(received.args, ['usage', '--json']);
   assert.deepEqual(received.opts.stdio, ['ignore', 'pipe', 'pipe']);
   assert.equal(received.opts.windowsHide, true);
+  assert.equal(received.opts.env.AGY_CLI_DISABLE_AUTO_UPDATE, 'true');
+  assert.notEqual(received.opts.env, process.env);
+  assert.equal(received.opts.shell, false);
+  assert.equal(received.opts.detached, false);
   assert.equal(received.opts.cwd, os.tmpdir());
   assert.equal(activeChildren.size, 0);
   assert.equal(parseUsageJson(out.stdout, 'en').windows.length, 4);
+});
+
+test('timeout waits for confirmed closure before settling and removing activeChildren', async () => {
+  let termCalls = 0;
+  let childRef;
+  const slowCloseSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    childRef = child;
+    return child;
+  };
+  let settled = false;
+  const promise = runUsageCli('ignored', {
+    timeoutMs: 40,
+    closeGraceMs: 2000,
+    spawnFn: slowCloseSpawn,
+    terminateFn: () => { termCalls++; },
+  }).then(
+    () => { settled = true; },
+    err => { settled = true; throw err; },
+  );
+
+  await new Promise(r => setTimeout(r, 90));
+  assert.equal(termCalls, 1, 'timeout should initiate termination');
+  assert.equal(settled, false, 'must not settle before confirmed close');
+  assert.equal(activeChildren.size, 1, 'child stays tracked until close confirms closure');
+
+  childRef.emit('close', null, 'SIGTERM');
+  await assert.rejects(promise, err => err.code === 'ETIMEDOUT' && err.timedOut === true);
+  assert.equal(settled, true);
+  assert.equal(activeChildren.size, 0);
+});
+
+test('overflow waits for confirmed closure and grace timer escalates stuck children', async () => {
+  const calls = [];
+  const stuckSpawn = () => {
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    process.nextTick(() => {
+      child.stdout.emit('data', Buffer.alloc(2 * 1024 * 1024 + 16));
+    });
+    return child;
+  };
+  await assert.rejects(
+    runUsageCli('ignored', {
+      timeoutMs: 5000,
+      closeGraceMs: 60,
+      spawnFn: stuckSpawn,
+      terminateFn: (_c, opts) => calls.push(opts),
+    }),
+    err => err.code === 'EOVERFLOW',
+  );
+  assert.equal(calls.length, 2, 'initial terminate plus grace-timeout forced escalation');
+  assert.equal(calls[0].sync, false);
+  assert.equal(calls[1].sync, true);
+  assert.equal(calls[1].force, true);
+  assert.equal(activeChildren.size, 0);
+});
+
+test('terminateChild uses scoped PID-only Windows taskkill /T /F with windowsHide and preserves macOS kill', () => {
+  const winSpawnCalls = [];
+  const winSyncCalls = [];
+  let directKills = 0;
+  const fakeWinChild = { pid: 42424, exitCode: null, signalCode: null, kill: () => { directKills++; } };
+
+  terminateChild(fakeWinChild, {
+    sync: false,
+    platform: 'win32',
+    env: { SystemRoot: 'C:\\Windows' },
+    spawnFn: (cmd, args, opts) => {
+      winSpawnCalls.push({ cmd, args, opts });
+      const killer = new EventEmitter();
+      killer.unref = () => {};
+      return killer;
+    },
+  });
+  assert.equal(winSpawnCalls.length, 1);
+  assert.equal(winSpawnCalls[0].cmd, 'C:\\Windows\\System32\\taskkill.exe');
+  assert.deepEqual(winSpawnCalls[0].args, ['/PID', '42424', '/T', '/F']);
+  assert.equal(winSpawnCalls[0].opts.windowsHide, true);
+  assert.equal(winSpawnCalls[0].opts.stdio, 'ignore');
+  assert.equal(winSpawnCalls[0].args.includes('/IM'), false, 'must never kill by image name');
+
+  terminateChild(fakeWinChild, {
+    sync: true,
+    platform: 'win32',
+    env: { SystemRoot: 'C:\\Windows' },
+    spawnSyncFn: (cmd, args, opts) => {
+      winSyncCalls.push({ cmd, args, opts });
+      fakeWinChild.exitCode = 1;
+      return { status: 0 };
+    },
+  });
+  assert.equal(winSyncCalls.length, 1);
+  assert.deepEqual(winSyncCalls[0].args, ['/PID', '42424', '/T', '/F']);
+  assert.equal(winSyncCalls[0].opts.windowsHide, true);
+  assert.equal(directKills, 0);
+
+  const macSignals = [];
+  const fakeMacChild = { pid: 51515, exitCode: null, signalCode: null, kill: sig => macSignals.push(sig) };
+  terminateChild(fakeMacChild, { sync: false, platform: 'darwin' });
+  terminateChild(fakeMacChild, { sync: true, platform: 'darwin' });
+  assert.deepEqual(macSignals, ['SIGTERM', 'SIGKILL']);
+});
+
+test('Windows timeout and quit cleanup terminate detached descendant trees without touching sibling processes', {
+  skip: process.platform !== 'win32',
+}, async () => {
+  const { spawn } = require('node:child_process');
+  const isAlive = pid => {
+    try { process.kill(pid, 0); return true; } catch { return false; }
+  };
+
+  // Start an unrelated sibling process (simulates another agy/Orca session).
+  const sibling = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+    stdio: 'ignore',
+    windowsHide: true,
+  });
+
+  const childScript = `
+    const { spawn } = require('node:child_process');
+    const grandchild = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    grandchild.unref();
+    process.stdout.write('GC=' + grandchild.pid + '\\n');
+    setInterval(() => {}, 1000);
+  `;
+
+  let gcTimeoutPid = null;
+  let gcQuitPid = null;
+  try {
+    // 1. Timeout path: both root and detached grandchild must be terminated; sibling stays alive.
+    let rootTimeoutPid = null;
+    const spawnTree = (_cli, _args, opts) => {
+      const c = spawn(process.execPath, ['-e', childScript], opts);
+      rootTimeoutPid = c.pid;
+      c.stdout.on('data', d => {
+        const m = /GC=(\d+)/.exec(d.toString());
+        if (m) gcTimeoutPid = Number(m[1]);
+      });
+      return c;
+    };
+    await assert.rejects(
+      runUsageCli('ignored', { timeoutMs: 450, spawnFn: spawnTree }),
+      err => err.code === 'ETIMEDOUT' && err.timedOut === true,
+    );
+    assert.ok(gcTimeoutPid > 0, 'expected detached grandchild to start before timeout');
+    assert.equal(activeChildren.size, 0);
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(isAlive(rootTimeoutPid), false, 'root must be dead after timeout');
+    assert.equal(isAlive(gcTimeoutPid), false, 'detached grandchild must be dead after timeout');
+    assert.equal(isAlive(sibling.pid), true, 'unrelated sibling session must stay alive');
+
+    // 2. App quit cleanup() path: synchronous teardown kills root + detached grandchild; sibling stays alive.
+    let rootQuitPid = null;
+    let gcReady;
+    const waitGc = new Promise(r => { gcReady = r; });
+    const spawnTreeQuit = (_cli, _args, opts) => {
+      const c = spawn(process.execPath, ['-e', childScript], opts);
+      rootQuitPid = c.pid;
+      c.stdout.on('data', d => {
+        const m = /GC=(\d+)/.exec(d.toString());
+        if (m) { gcQuitPid = Number(m[1]); gcReady(); }
+      });
+      return c;
+    };
+    const quitPromise = runUsageCli('ignored', { timeoutMs: 10000, spawnFn: spawnTreeQuit });
+    await waitGc;
+    assert.equal(isAlive(gcQuitPid), true);
+    assert.equal(activeChildren.size, 1);
+    cleanup();
+    assert.equal(activeChildren.size, 0);
+    await assert.rejects(quitPromise, err => err.code === 'ECANCELED');
+    await new Promise(r => setTimeout(r, 150));
+    assert.equal(isAlive(rootQuitPid), false, 'root must be dead after cleanup()');
+    assert.equal(isAlive(gcQuitPid), false, 'detached grandchild must be dead after cleanup()');
+    assert.equal(isAlive(sibling.pid), true, 'unrelated sibling session must stay alive after cleanup()');
+  } finally {
+    for (const pid of [gcTimeoutPid, gcQuitPid, sibling.pid]) {
+      if (pid && isAlive(pid)) {
+        try { process.kill(pid, 'SIGKILL'); } catch { /* already exited */ }
+      }
+    }
+  }
 });
 
 test('timeout terminates a hanging real subprocess and cleans activeChildren', async () => {

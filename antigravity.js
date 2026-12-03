@@ -3,12 +3,15 @@
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { spawn } = require('node:child_process');
+const { spawn, spawnSync } = require('node:child_process');
 const i18n = require('./i18n');
 
 const DEFAULT_TIMEOUT_MS = 15000;
+const CLOSE_GRACE_MS = 3000;
+const TASKKILL_TIMEOUT_MS = 3000;
 const MAX_OUTPUT_BYTES = 2 * 1024 * 1024;
 const activeChildren = new Set();
+const activeControllers = new Map();
 let inFlightRun = null;
 
 const text = value => (typeof value === 'string' && value.trim() ? value.trim() : undefined);
@@ -172,18 +175,89 @@ function parseUsageJson(raw, lang = 'en') {
   return result;
 }
 
-function terminateChild(child) {
-  try { child.kill(); } catch { /* already exited */ }
+function isRealChild(child) {
+  return Boolean(child && Number.isInteger(child.pid) && child.pid > 0 && 'exitCode' in child);
 }
 
-function runUsageCli(cliPath, { timeoutMs = DEFAULT_TIMEOUT_MS, spawnFn = spawn, cwd = os.tmpdir() } = {}) {
+function killDirect(child, signal) {
+  try {
+    if (signal) child.kill(signal);
+    else child.kill();
+  } catch { /* already exited */ }
+}
+
+function terminateChild(
+  child,
+  {
+    sync = false,
+    force = false,
+    platform = process.platform,
+    env = process.env,
+    spawnFn = spawn,
+    spawnSyncFn = spawnSync,
+  } = {},
+) {
+  if (!child || child.exitCode != null || child.signalCode != null) return;
+  if (platform === 'win32' && isRealChild(child)) {
+    const taskkill = path.win32.join(env.SystemRoot || 'C:\\Windows', 'System32', 'taskkill.exe');
+    const args = ['/PID', String(child.pid), '/T', '/F'];
+    if (sync) {
+      let ok = false;
+      try {
+        const res = spawnSyncFn(taskkill, args, {
+          stdio: 'ignore',
+          windowsHide: true,
+          timeout: TASKKILL_TIMEOUT_MS,
+        });
+        ok = !res?.error && res?.status === 0;
+      } catch { /* fall back to direct termination */ }
+      if (!ok || (child.exitCode == null && child.signalCode == null)) {
+        killDirect(child);
+      }
+      return;
+    }
+    try {
+      const killer = spawnFn(taskkill, args, {
+        stdio: 'ignore',
+        windowsHide: true,
+      });
+      killer.on?.('error', () => killDirect(child));
+      killer.on?.('close', code => {
+        if (code !== 0 && child.exitCode == null && child.signalCode == null) {
+          killDirect(child);
+        }
+      });
+      killer.unref?.();
+      return;
+    } catch { /* fall back to direct termination */ }
+  }
+  killDirect(child, platform === 'win32' ? undefined : (sync || force ? 'SIGKILL' : 'SIGTERM'));
+}
+
+function runUsageCli(
+  cliPath,
+  {
+    timeoutMs = DEFAULT_TIMEOUT_MS,
+    closeGraceMs = CLOSE_GRACE_MS,
+    spawnFn = spawn,
+    terminateFn = terminateChild,
+    cwd = os.tmpdir(),
+  } = {},
+) {
   return new Promise((resolve, reject) => {
     let child;
     try {
+      // Keep detached: false and shell: false with windowsHide: true on Windows so
+      // libuv passes CREATE_NO_WINDOW + SW_HIDE and console-inheriting children stay headless.
       child = spawnFn(cliPath, ['usage', '--json'], {
         cwd,
+        // A quota read must not start agy's detached self-updater (which can open its own console).
+        // Only this child opts out; interactive CLI sessions retain their normal update behavior.
+        env: { ...process.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
+        shell: false,
+        detached: false,
       });
     } catch (error) {
       reject(error);
@@ -192,8 +266,8 @@ function runUsageCli(cliPath, { timeoutMs = DEFAULT_TIMEOUT_MS, spawnFn = spawn,
 
     activeChildren.add(child);
     let settled = false;
-    let timedOut = false;
-    let overflowed = false;
+    let pendingError = null;
+    let closeGraceTimer = null;
     const stdoutChunks = [];
     const stderrChunks = [];
     let stdoutLen = 0;
@@ -203,25 +277,50 @@ function runUsageCli(cliPath, { timeoutMs = DEFAULT_TIMEOUT_MS, spawnFn = spawn,
       if (settled) return;
       settled = true;
       clearTimeout(timer);
+      clearTimeout(closeGraceTimer);
       activeChildren.delete(child);
+      activeControllers.delete(child);
       if (err) reject(err);
       else resolve(value);
     };
 
+    const abortWith = (err, { sync = false } = {}) => {
+      if (settled) return;
+      if (!pendingError) pendingError = err;
+      clearTimeout(timer);
+      if (sync) {
+        terminateFn(child, { sync: true, force: true });
+        finish(pendingError);
+        return;
+      }
+      if (!closeGraceTimer) {
+        terminateFn(child, { sync: false });
+        closeGraceTimer = setTimeout(() => {
+          terminateFn(child, { sync: true, force: true });
+          finish(pendingError);
+        }, closeGraceMs);
+        closeGraceTimer.unref?.();
+      }
+    };
+
+    activeControllers.set(child, {
+      cancelSync: () => abortWith(
+        Object.assign(new Error('Antigravity CLI cancelled'), { code: 'ECANCELED' }),
+        { sync: true },
+      ),
+    });
+
     const timer = setTimeout(() => {
-      timedOut = true;
-      terminateChild(child);
-      finish(Object.assign(new Error('Antigravity CLI timed out'), { code: 'ETIMEDOUT', timedOut: true }));
+      abortWith(Object.assign(new Error('Antigravity CLI timed out'), { code: 'ETIMEDOUT', timedOut: true }));
     }, timeoutMs);
     timer.unref?.();
 
     const collect = (chunks, getLen, setLen) => chunk => {
+      if (pendingError || settled) return;
       const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk));
       const next = getLen() + buf.length;
       if (next > MAX_OUTPUT_BYTES) {
-        overflowed = true;
-        terminateChild(child);
-        finish(Object.assign(new Error('Antigravity CLI output too large'), { code: 'EOVERFLOW' }));
+        abortWith(Object.assign(new Error('Antigravity CLI output too large'), { code: 'EOVERFLOW' }));
         return;
       }
       setLen(next);
@@ -232,11 +331,14 @@ function runUsageCli(cliPath, { timeoutMs = DEFAULT_TIMEOUT_MS, spawnFn = spawn,
     child.stderr?.on('data', collect(stderrChunks, () => stderrLen, n => { stderrLen = n; }));
 
     child.on('error', error => {
-      finish(error);
+      finish(pendingError || error);
     });
 
     child.on('close', (code, signal) => {
-      if (timedOut || overflowed) return;
+      if (pendingError) {
+        finish(pendingError);
+        return;
+      }
       const stdout = Buffer.concat(stdoutChunks).toString('utf8');
       const stderr = Buffer.concat(stderrChunks).toString('utf8');
       if (code === 0) {
@@ -266,8 +368,13 @@ function mapCliError(error, t) {
 
 function cleanup() {
   for (const child of [...activeChildren]) {
-    terminateChild(child);
-    activeChildren.delete(child);
+    const controller = activeControllers.get(child);
+    if (controller) {
+      controller.cancelSync();
+    } else {
+      terminateChild(child, { sync: true, force: true });
+      activeChildren.delete(child);
+    }
   }
 }
 
@@ -341,6 +448,7 @@ Object.defineProperty(module.exports, '_test', {
     shortGroupName,
     parseUsageJson,
     runUsageCli,
+    terminateChild,
     mapCliError,
     fetchQuota,
     cleanup,

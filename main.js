@@ -50,7 +50,7 @@ if (firstRun) saveCfg();
 
 // ---- state / polling -------------------------------------------------------
 let availableUpdate = null, checkingUpdate = false, installingUpdate = false, notifiedUpdate = null;
-let win, tray, trayContext, suppressHide = false, quitting = false;
+let win, tray, trayContext, pollTimer, updateTimer, suppressHide = false, quitting = false;
 const poller = createPoller({
   providers,
   getAccounts: () => cfg.accounts,
@@ -73,6 +73,7 @@ const DEMO = process.env.TOKENMETER_DEMO && [
 ];
 
 async function poll(options = false) {
+  if (quitting) return;
   if (DEMO) { DEMO.forEach(d => { state[d.id] = d; }); cfg.accounts = DEMO.map(({ id, type }) => ({ id, type, home: `~/.${id}` })); return push(); }
   return poller.poll(options);
 }
@@ -428,7 +429,7 @@ app.whenReady().then(() => {
   trayMenu();
 
   checkForUpdate();
-  setInterval(checkForUpdate, 6 * 60 * 60 * 1000);
+  updateTimer = setInterval(checkForUpdate, 6 * 60 * 60 * 1000);
 
   const registered = globalShortcut.register(cfg.hotkey, toggle);
   log('hotkey', { accelerator: cfg.hotkey, registered });
@@ -437,8 +438,18 @@ app.whenReady().then(() => {
   app.on('second-instance', () => { if (!win.isVisible()) toggle(); });
 
   poll({ force: true, onDemand: false });
-  setInterval(() => poll({ force: false, onDemand: false }), cfg.pollSeconds * 1000);
+  pollTimer = setInterval(() => poll({ force: false, onDemand: false }), cfg.pollSeconds * 1000);
 });
-app.on('before-quit', () => { quitting = true; providers.antigravity.cleanup?.(); log('before-quit'); });
-app.on('will-quit', () => { globalShortcut.unregisterAll(); log('will-quit'); });
+app.on('before-quit', () => {
+  quitting = true;
+  clearInterval(pollTimer);
+  clearInterval(updateTimer);
+  providers.antigravity.cleanup?.();
+  log('before-quit');
+});
+app.on('will-quit', () => {
+  providers.antigravity.cleanup?.();
+  globalShortcut.unregisterAll();
+  log('will-quit');
+});
 app.on('window-all-closed', e => { e.preventDefault(); log('window-all-closed'); });
