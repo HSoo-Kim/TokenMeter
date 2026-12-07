@@ -224,7 +224,7 @@
   };
 
   let data = [], theme = 'dark', lang = 'en', hotkey = 'Ctrl+Alt+U';
-  let updateInfo = null, updatePending = false;
+  let updateInfo = null, updatePending = false, resizeQueued = false;
   const updateBar = $('#updateBar'), updateBtn = $('#updateBtn'), updateLabel = $('#updateLabel');
 
   function validUpdate(u) {
@@ -283,8 +283,15 @@
     const ts = Math.max(0, ...data.map(a => a.updatedAt || 0));
     $('#updated').textContent = ts ? T.updated(new Date(ts).toLocaleTimeString(T.locale, { hour: '2-digit', minute: '2-digit' })) : T.loading;
     $('#sub').textContent = T.connected(`${data.filter(a => a.loggedIn).length}/${data.length}`);
-    const updateH = updateBar.hidden ? 0 : updateBar.offsetHeight;
-    requestAnimationFrame(() => api.resize(document.querySelector('header').offsetHeight + updateH + list.scrollHeight + document.querySelector('footer').offsetHeight + 4));
+    // A hidden panel runs no animation frames, so one callback per render would pile up and fire
+    // as a burst of resizes on the next open; keep a single pending frame that measures then.
+    if (resizeQueued) return;
+    resizeQueued = true;
+    requestAnimationFrame(() => {
+      resizeQueued = false;
+      const updateH = updateBar.hidden ? 0 : updateBar.offsetHeight;
+      api.resize(document.querySelector('header').offsetHeight + updateH + list.scrollHeight + document.querySelector('footer').offsetHeight + 4);
+    });
   }
   function applyTheme(t) {
     theme = t; document.documentElement.dataset.theme = t;
