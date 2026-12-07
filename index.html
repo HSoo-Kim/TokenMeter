@@ -183,11 +183,12 @@
     const d = Math.floor(s / 86400), h = Math.floor(s % 86400 / 3600), m = Math.floor(s % 3600 / 60);
     return d ? `${d}${T.d} ${h}${T.h}` : h ? `${h}${T.h} ${m}${T.m}` : `${m}${T.m}`;
   };
+  // icon: one path, or { dark, light } for marks that ship a separate variant per background
   const PROVIDER = {
-    codex: { abbr: 'CDX', name: 'Codex', icon: 'assets/marks/codex.png' },
+    codex: { abbr: 'CDX', name: 'Codex', icon: { dark: 'assets/marks/openai-white.svg', light: 'assets/marks/openai-black.svg' } },
     claude: { abbr: 'CL', name: 'Claude', icon: 'assets/marks/claude.svg' },
-    gemini: { abbr: 'GM', name: 'Gemini CLI', icon: 'assets/marks/gemini.png' },
-    'gemini-web': { abbr: 'GM', name: 'Gemini Web', icon: 'assets/marks/gemini.png' },
+    gemini: { abbr: 'GM', name: 'Gemini CLI', icon: 'assets/marks/gemini.svg' },
+    'gemini-web': { abbr: 'GM', name: 'Gemini Web', icon: 'assets/marks/gemini.svg' },
     antigravity: { abbr: 'AG', name: 'Antigravity', icon: 'assets/marks/antigravity.png' },
   };
   // macOS shows accelerators as ⌃⌥⇧⌘ symbols; the stored accelerator text stays Electron's
@@ -250,8 +251,9 @@
 
   function card(a) {
     const p = PROVIDER[a.type] || { abbr: '?', name: a.type, icon: '' };
-    const markEl = p.icon
-      ? `<div class="mark ${esc(a.type)}" data-fallback="${esc(p.abbr)}"><img src="${esc(p.icon)}" alt="" width="20" height="20" draggable="false"></div>`
+    const icon = typeof p.icon === 'object' ? p.icon[theme === 'light' ? 'light' : 'dark'] : p.icon;
+    const markEl = icon
+      ? `<div class="mark ${esc(a.type)}" data-fallback="${esc(p.abbr)}"><img src="${esc(icon)}" alt="" width="20" height="20" draggable="false"></div>`
       : `<div class="mark fallback ${esc(a.type)}" data-fallback="${esc(p.abbr)}"></div>`;
     const head = `<div class="top">
         ${markEl}
