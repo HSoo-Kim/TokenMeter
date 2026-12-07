@@ -50,7 +50,7 @@ if (firstRun) saveCfg();
 
 // ---- state / polling -------------------------------------------------------
 let availableUpdate = null, checkingUpdate = false, installingUpdate = false, notifiedUpdate = null;
-let win, tray, trayContext, pollTimer, updateTimer, suppressHide = false, quitting = false;
+let win, tray, trayContext, trayIconKey, pollTimer, updateTimer, suppressHide = false, quitting = false;
 const poller = createPoller({
   providers,
   getAccounts: () => cfg.accounts,
@@ -126,7 +126,10 @@ function push() {
   if (!tray) return;
   const used = list.flatMap(s => (s.windows || []).map(w => w.usedPct));
   const worst = used.length ? Math.max(...used) : null;
-  tray.setImage(icon(worst));
+  // Every new tray image holds a fresh HICON (1 USER + 3 GDI objects) until V8 collects it,
+  // and push() runs after every account update; repaint only when the gauge changes.
+  const iconKey = `${worst}|${MAC && nativeTheme.shouldUseDarkColors}`;
+  if (iconKey !== trayIconKey) { trayIconKey = iconKey; tray.setImage(icon(worst)); }
   const t = i18n(cfg.lang);
   tray.setToolTip(list.map(s => {
     const p = providers[s.type];
@@ -331,8 +334,11 @@ const popup = template => { suppressHide = true; Menu.buildFromTemplate(template
 // macOS registers the app bundle itself; an unpackaged run would register Electron.app instead.
 const canAutostart = !MAC || app.isPackaged;
 const loginItem = MAC ? {} : app.isPackaged ? { path: process.execPath, args: [] } : { path: process.execPath, args: [path.resolve(__dirname)] };
-const autostart = on => app.setLoginItemSettings({ openAtLogin: on, ...loginItem });
-const isAutostart = () => canAutostart && app.getLoginItemSettings(loginItem).openAtLogin;
+// Electron's Windows getLoginItemSettings opens StartupApproved\Run and never closes it: one leaked
+// registry handle per call. trayMenu() runs after every poll update, so ask once and track our own changes.
+let autostartOn;
+const autostart = on => { app.setLoginItemSettings({ openAtLogin: on, ...loginItem }); autostartOn = on; };
+const isAutostart = () => canAutostart && (autostartOn ??= app.getLoginItemSettings(loginItem).openAtLogin);
 
 // ---- settings ----------------------------------------------------------------------
 function setHotkey(acc) {

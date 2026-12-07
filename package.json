@@ -10,6 +10,7 @@
     "test:updates": "node --test test-updates.cjs",
     "test:updates-ui": "electron test-updates-ui.cjs",
     "test:ui": "electron test-gemini-ui.cjs && electron test-antigravity-ui.cjs",
+    "test:handles": "electron --js-flags=--expose-gc scripts/handle-soak/soak.cjs",
     "icon": "node build/make-icon.js",
     "dist": "electron-builder --win",
     "dist:mac": "electron-builder --mac --publish never"

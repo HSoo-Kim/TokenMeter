@@ -280,6 +280,10 @@ function runUsageCli(
       clearTimeout(closeGraceTimer);
       activeChildren.delete(child);
       activeControllers.delete(child);
+      // The grace timer and cleanup settle without 'close': anything left of the killed tree may
+      // still hold the far end, so release our pipe ends now instead of when that process exits.
+      child.stdout?.destroy?.();
+      child.stderr?.destroy?.();
       if (err) reject(err);
       else resolve(value);
     };

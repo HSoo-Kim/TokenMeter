@@ -222,10 +222,11 @@ test('timeout waits for confirmed closure before settling and removing activeChi
 
 test('overflow waits for confirmed closure and grace timer escalates stuck children', async () => {
   const calls = [];
+  let destroyed = 0;
   const stuckSpawn = () => {
     const child = new EventEmitter();
-    child.stdout = new EventEmitter();
-    child.stderr = new EventEmitter();
+    child.stdout = Object.assign(new EventEmitter(), { destroy: () => { destroyed++; } });
+    child.stderr = Object.assign(new EventEmitter(), { destroy: () => { destroyed++; } });
     child.kill = () => {};
     process.nextTick(() => {
       child.stdout.emit('data', Buffer.alloc(2 * 1024 * 1024 + 16));
@@ -246,6 +247,7 @@ test('overflow waits for confirmed closure and grace timer escalates stuck child
   assert.equal(calls[1].sync, true);
   assert.equal(calls[1].force, true);
   assert.equal(activeChildren.size, 0);
+  assert.equal(destroyed, 2, 'settling without close releases both pipe ends');
 });
 
 test('terminateChild uses scoped PID-only Windows taskkill /T /F with windowsHide and preserves macOS kill', () => {
